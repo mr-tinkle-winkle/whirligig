@@ -1,9 +1,11 @@
 """The window's own widgets.  Anything generic comes from ``qt_ui_kit``."""
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPixmap
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QWidget
+from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QVBoxLayout, QWidget
 
 from ..engine import Wheel
 from .. import qt_ui_kit as kit
@@ -252,7 +254,8 @@ class Tab(Drawn):
 
 
 class Sign(Drawn):
-    """+, - or x, drawn, so no font can lack it."""
+    """+, -, x, a little wheel or an arrow, drawn, so no font can lack it.  ``lit`` fills the wheel in."""
+    lit = open = False
 
     def __init__(self, theme: Theme, kind, tip):
         super().__init__()
@@ -272,6 +275,25 @@ class Sign(Drawn):
             back.setAlphaF(.22 if self.isDown() else .12)
             p.box(1, 4, 26, 26, back, r=6 if s.rounded_corners else 0)
         x, y, a = 14, 17, 5.5
+        if self.kind == "wheel":
+            if not self.lit:
+                ink.setAlphaF(.75 if self.underMouse() else .42)
+            p.circle(x, y, 8, ink if self.lit else None, ink, 1.6)
+            spoke = QColor(s.window) if self.lit else ink
+            for i in range(3):
+                dx, dy = math.sin(i * math.pi / 3 + .5) * 8, math.cos(i * math.pi / 3 + .5) * 8
+                p.lines([(x - dx, y - dy), (x + dx, y + dy)], spoke, 1.4)
+            self.ring(p, ink)
+            q.end()
+            return
+        if self.kind == "v":
+            up = -1 if self.open else 1
+            p.lines([(x - 5, y - 2.5 * up), (x, y + 2.5 * up), (x + 5, y - 2.5 * up)], ink, 2)
+            if self.lit:                                    # it has a command
+                p.circle(x + 9, y - 8, 3, s.text)
+            self.ring(p, ink)
+            q.end()
+            return
         if self.kind == "x":
             a = 4.5
             p.lines([(x - a, y - a), (x + a, y + a)], ink, 1.8)
@@ -333,12 +355,21 @@ class Row(QWidget):
     """One entry: on or off, name, its chance, weight, remove."""
     edited = Signal()
     removed = Signal()
+    opened = Signal()
+    tried = Signal()
+    saved = Signal()
 
     def __init__(self, theme: Theme, entry: dict):
         super().__init__()
         self.theme, self.entry = theme, entry
-        self.setFixedHeight(40)
-        lay = QHBoxLayout(self)
+        whole = QVBoxLayout(self)
+        whole.setContentsMargins(0, 0, 0, 0)
+        whole.setSpacing(0)
+        line = QWidget()
+        line.setFixedHeight(40)
+        whole.addWidget(line)
+        self.more_line = None                   # made when it's first opened
+        lay = QHBoxLayout(line)
         lay.setContentsMargins(2, 0, 0, 2)
         lay.setSpacing(0)
         self.switch = kit.CustomCheckBox()
@@ -362,13 +393,70 @@ class Row(QWidget):
         for b, d in ((self.less, -1), (self.more, 1)):
             b.setAutoRepeat(True)
             b.clicked.connect(lambda _=0, d=d: self._weigh(d))
+        self.inside = Sign(theme, "wheel", "")
+        self.inside.clicked.connect(self.opened)
+        self.drop = Sign(theme, "v", "")
+        self.drop.clicked.connect(self._drop)
         self.gone = Sign(theme, "x", "Remove")
         self.gone.clicked.connect(self.removed)
         lay.addWidget(self.switch)
         lay.addWidget(self.name, 1)
+        lay.addWidget(self.inside)
+        lay.addWidget(self.drop)
         for x in (self.odds, self.less, self.weight, self.more, self.gone):
             lay.addWidget(x)
         self.show_state(0)
+
+    def _drop(self) -> None:
+        """Open or close the line for the entry's command."""
+        if self.more_line is None:
+            t = self.theme
+            self.more_line = QWidget()
+            self.more_line.setFixedHeight(42)
+            lay = QHBoxLayout(self.more_line)
+            lay.setContentsMargins(30, 0, 2, 8)
+            lay.setSpacing(6)
+            self.command = kit.CustomLineEdit()
+            self.command.setText(self.entry.get("run", ""))
+            self.command.setPlaceholderText("Command to run when it wins")
+            self.command.setAccessibleName("Command to run when it wins")
+            self.command.setToolTip("Runs in your shell. $WHIRLIGIG_ENTRY and $WHIRLIGIG_WHEEL hold the names.")
+            self.command.setFixedHeight(32)
+            self.command.setCursorPosition(0)
+            self.command.textEdited.connect(self._commanded)
+            self.test = kit.CustomButton("Test")
+            self.test.setToolTip("Run it now")
+            self.test.setFixedHeight(32)
+            self.test.setFont(t.body(t.body_px))
+            self.test.setMinimumWidth(self.test.fontMetrics().horizontalAdvance("Test") + 24)
+            self.test.clicked.connect(self.tried)
+            lay.addWidget(self.command, 1)
+            lay.addWidget(self.test)
+            self.layout().addWidget(self.more_line)
+            self.more_line.hide()
+        self.drop.open = not self.drop.open
+        self.more_line.setVisible(self.drop.open)
+        self._command_state()
+        if self.drop.open:
+            self.command.setFocus()
+
+    def _commanded(self, s) -> None:
+        if s.strip():
+            self.entry["run"] = s
+        else:
+            self.entry.pop("run", None)
+        self._command_state()
+        self.saved.emit()
+
+    def _command_state(self) -> None:
+        run = self.entry.get("run", "").strip()
+        self.drop.lit = bool(run)
+        tip = f"Runs when it wins: {run}" if run else "Run a command when this wins"
+        self.drop.setToolTip(tip.replace("&", "&amp;").replace("<", "&lt;"))
+        self.drop.setAccessibleName(tip)
+        self.drop.update()
+        if self.more_line:
+            self.test.setEnabled(bool(run))
 
     def _named(self, s) -> None:
         self.entry["name"] = s
@@ -389,6 +477,12 @@ class Row(QWidget):
         on = on_wheel(self.entry)
         self.switch.setChecked(on)
         self.switch.setToolTip("On the wheel" if on else "Already won. Tick to put it back" if self.entry["out"] else "Off. Tick to put it on the wheel")
+        self._command_state()
+        self.inside.lit = bool(self.entry.get("sub"))
+        tip = "Open the wheel inside" if self.inside.lit else "Put a wheel inside this entry"
+        self.inside.setToolTip(tip)
+        self.inside.setAccessibleName(tip)
+        self.inside.update()
         self.weight.setText(str(self.entry["weight"]))
         self.less.setEnabled(self.entry["weight"] > 1)
         self.more.setEnabled(self.entry["weight"] < MAX_WEIGHT)

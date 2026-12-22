@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QHBoxLayout, QLabe
 
 from .. import __version__
 from .. import qt_ui_kit as kit
+from ..commands import Commands
 from ..parse import parse_line
 from ..store import Store, entry
 from . import themes
@@ -19,7 +20,7 @@ from .parts import Go, HeadButton, Result, Row, Shell, Tab
 from .sounds import Sound
 from .wheelview import WheelView
 
-SIDE = 380
+SIDE = 428
 
 
 def ago(at: int) -> str:
@@ -47,8 +48,8 @@ class Window(QMainWindow):
         self.store = store
         self.sound = Sound(store, self)
         self.setWindowTitle("Whirligig")
-        self.setMinimumSize(800, 600)
-        self.resize(QSize(*store.get("size", (1080, 740))))
+        self.setMinimumSize(860, 600)
+        self.resize(QSize(*store.get("size", (1120, 740))))
         self.undo: list = []                    # [(what, wheel id, entries before)]
         self.on_wheel: list = []                # the entries behind each slice right now
         self._tell = None                       # (lead, name) of the last result on this wheel
@@ -56,8 +57,11 @@ class Window(QMainWindow):
         self.saving = QTimer(self, singleShot=True, interval=500, timeout=self.store.save)
         self.losing = QTimer(self, singleShot=True, interval=1500, timeout=self._drop_winner)
         self._loser = None
+        self.commands = Commands()
+        self.watching = QTimer(self, interval=250, timeout=self._watch)
+        self.left: dict = {}                    # how each wheel was left: id -> (result, angle)
         self.build()
-        for keys, do in (("Space", self._space), ("F11", self._full), ("Ctrl+Z", self._undo), ("Ctrl+N", self._new), (QKeySequence.Paste, lambda: self._paste(QApplication.clipboard().text()))):
+        for keys, do in (("Space", self._space), ("F11", self._full), ("Ctrl+Z", self._undo), ("Ctrl+N", self._new), ("Alt+Left", self._back), (QKeySequence.Paste, lambda: self._paste(QApplication.clipboard().text()))):
             QShortcut(QKeySequence(keys), self, activated=do)
         if store.trouble:
             QTimer.singleShot(0, lambda: kit.show_message(self, "Couldn't read your wheels", "The saved file was damaged. It's been kept next to the new one, with \"unreadable\" in its name."))
@@ -103,6 +107,11 @@ class Window(QMainWindow):
         left.setSpacing(10)
         self.view = WheelView(t)
         self.view.wheel.angle = angle
+        self.view.wheel.set_smooth(not self.store.get("marker", True))
+        self.view.wheel.mount = float(self.store.get("mount", 0.0))
+        self.view.sound_delay = self._delay()
+        self.view.moved.connect(self._marker_moved)
+        self.view.opened.connect(lambda j: self._open(self.on_wheel[j]))
         self.view.ticked.connect(self.sound.tick)
         self.view.finished.connect(self._finished)
         self.view.started.connect(self._started)
@@ -131,6 +140,21 @@ class Window(QMainWindow):
         pick.addWidget(self.combo, 1)
         pick.addWidget(manage)
         sl.addLayout(pick)
+
+        self.crumbs = QWidget()                 # only inside another wheel
+        cl = QHBoxLayout(self.crumbs)
+        cl.setContentsMargins(0, 0, 0, 0)
+        back = self.up = kit.CustomButton("Back")
+        back.setToolTip("Back to the wheel this one is in (Esc)")
+        back.setFixedHeight(32)
+        back.setMinimumWidth(back.fontMetrics().horizontalAdvance("Back") + 26)
+        back.clicked.connect(self._back)
+        self.where = QLabel()
+        self.where.setTextFormat(Qt.PlainText)
+        self.where.setMinimumWidth(1)
+        cl.addWidget(back)
+        cl.addWidget(self.where, 1)
+        sl.addWidget(self.crumbs)
 
         tabs = QHBoxLayout()
         tabs.setSpacing(0)
@@ -206,8 +230,14 @@ class Window(QMainWindow):
         self.combo.clear()
         for w in self.store.wheels:
             self.combo.addItem(w["name"], w["id"])
-        self.combo.setCurrentIndex(self.store.wheels.index(self.store.wheel))
+        self.combo.setCurrentIndex(self.store.wheels.index(self.store.top))
         self.combo.blockSignals(False)
+        trail = [e["name"].strip() or "?" for e in self.store.trail]
+        self.crumbs.setVisible(bool(trail))
+        path = " / ".join(trail)
+        self.where.setText(self.where.fontMetrics().elidedText(path, Qt.ElideLeft, SIDE - self.up.minimumWidth() - 14))
+        self.where.setToolTip(escaped(" / ".join([self.store.top["name"], *trail])))
+        self.setWindowTitle(f"{trail[-1]} - Whirligig" if trail else "Whirligig")
         self.remove.blockSignals(True)
         self.remove.setChecked(self.store.wheel["remove"])
         self.remove.blockSignals(False)
@@ -228,6 +258,9 @@ class Window(QMainWindow):
         r = Row(self.theme, e)
         r.edited.connect(self._edited)
         r.removed.connect(lambda: self._remove(r))
+        r.opened.connect(lambda: self._open(e))
+        r.tried.connect(lambda: self._run(e))
+        r.saved.connect(self.saving.start)
         self.rows.append(r)
         self.list.insertWidget(self.list.count() - 1, r)
         return r
@@ -269,7 +302,7 @@ class Window(QMainWindow):
         all_, live = self.store.wheel["entries"], self.store.live()
         self.on_wheel = live
         where = {id(e): i for i, e in enumerate(all_)}
-        self.view.show_entries([(where[id(e)], e["name"].strip(), e["weight"]) for e in live])
+        self.view.show_entries([(where[id(e)], e["name"].strip(), e["weight"]) for e in live], [where[id(e)] for e in live if e.get("sub")])
         self._buttons()
 
     def _spent(self) -> bool:
@@ -324,6 +357,12 @@ class Window(QMainWindow):
         self.result.show_text("…")
         QTimer.singleShot(0, self._let_go)
 
+    def _marker_moved(self, where) -> None:
+        self.store.set("mount", where)
+        self._tell = None                       # it points at something else now
+        self.left.clear()
+        self._buttons()
+
     def _let_go(self) -> None:
         """A wheel turned slowly by hand never gets a winner, so watch for that."""
         if self.view.wheel.held:
@@ -337,11 +376,34 @@ class Window(QMainWindow):
         self.store.won(e["name"].strip())
         self._tell = (self.words["won"], e["name"].strip())
         self.sound.win()
+        self._run(e)
         self._history()
         if self.store.wheel["remove"]:
             self._loser = e
             self.losing.start()
         self._buttons()
+
+    def _delay(self) -> float:
+        """Seconds to hold the picture back.  Nothing to wait for if there are no clicks."""
+        return int(self.store.get("sound_delay", 45)) / 1000 if self.sound.on and self.sound.ticks else 0.0
+
+    def _run(self, e) -> None:
+        run = e.get("run", "").strip()
+        if run:
+            wrong = self.commands.run(run, e["name"].strip(), self.store.title)
+            if wrong:
+                self._complain(run, wrong)
+            self.watching.start()
+
+    def _watch(self) -> None:
+        bad = self.commands.check()
+        if not self.commands.going:
+            self.watching.stop()
+        for b in bad:
+            self._complain(*b)
+
+    def _complain(self, command, why) -> None:
+        kit.show_message(self, "The command failed", f"{command}\n\n{why}")
 
     def _drop_winner(self) -> None:
         if self._loser is not None:
@@ -392,12 +454,12 @@ class Window(QMainWindow):
     def _undo(self) -> None:
         if self.undo:
             _, wid, was = self.undo.pop()
-            for w in self.store.wheels:
-                if w["id"] == wid:
-                    w["entries"] = was
-                    self.store.choose(wid)
-                    self._tell = None
-                    self.load()
+            if self._still():
+                self._leave()
+                if self.store.go_to(wid):               # it may have been inside something deleted since
+                    self.store.wheel["entries"] = was
+                    self.store.save()
+                self._arrive(fresh=True)
 
     def _removing(self, on) -> None:
         self.store.wheel["remove"] = on
@@ -407,16 +469,61 @@ class Window(QMainWindow):
         self.saving.start()
 
     def _wipe(self) -> None:
-        if kit.ask_confirm(self, "Clear history", f"Forget every result for {self.store.wheel['name']}?", "Clear", danger=True):
+        if kit.ask_confirm(self, "Clear history", f"Forget every result for {self.store.title}?", "Clear", danger=True):
             self.store.wheel["history"].clear()
             self.store.save()
             self._history()
 
     # ---- wheels
-    def _changed_wheel(self) -> None:
-        self._tell = self._loser = None
+    def _leave(self) -> None:
+        """Before showing another wheel: finish what's pending on this one and remember how it was left."""
         self.losing.stop()
+        if self._loser is not None:
+            self._loser["out"], self._loser = True, None
+        self.later.stop()
+        self.left[self.store.wheel["id"]] = (self._tell, self.view.wheel.angle, self.view._won)
+
+    def _arrive(self, fresh=False) -> None:
+        self._tell, angle, won = (None, -.3, None) if fresh else self.left.get(self.store.wheel["id"], (None, -.3, None))
+        w = self.view.wheel
+        w.angle, w.speed = angle, 0.0
+        w.set_smooth(w.smooth)                  # settles the marker
+        self.view.forget()
         self.load()
+        self.view._won = won if w.smooth and self._tell else None
+
+    def _changed_wheel(self) -> None:
+        """The current wheel is another one, or was replaced."""
+        self.losing.stop()
+        self.later.stop()
+        self._loser = None
+        self._arrive()
+
+    # ---- wheels inside entries
+    def _open(self, e) -> None:
+        if self._still():
+            self._leave()
+            self.store.open(e)
+            self._arrive()
+            self._page(0)
+            self.view.setFocus() if self.store.wheel["entries"] else self.add.setFocus()
+
+    def _back(self) -> None:
+        if self.store.trail and self._still():
+            self._leave()
+            self.store.back()
+            self._arrive()
+            self.view.setFocus()
+
+    def _unlink(self) -> None:
+        name = self.store.title
+        if kit.ask_confirm(self, "Remove this wheel", f"Remove the wheel inside {name}? {name} itself stays.", "Remove", danger=True) and self.store.trail:
+            self._leave()
+            e = self.store.trail.pop()
+            self._keep(f"removing the wheel inside {name}")
+            e.pop("sub", None)
+            self.store.save()
+            self._arrive()
 
     def _still(self) -> bool:
         """Changing wheels mid-spin would give the result to the wrong one."""
@@ -424,18 +531,22 @@ class Window(QMainWindow):
 
     def _switch(self, i) -> None:
         if self._still():
+            self._leave()
             self.store.choose(self.combo.itemData(i))
-            self._changed_wheel()
+            self._arrive()
         else:
-            self.combo.setCurrentIndex(self.store.wheels.index(self.store.wheel))
+            self.combo.setCurrentIndex(self.store.wheels.index(self.store.top))
 
     def _manage(self, button) -> None:
         if not self._still():
             return
         m = kit.themed_menu("", self)
+        if self.store.trail:
+            m.addAction(f"Remove the wheel inside {self.store.title}…".replace("&", "&&"), self._unlink)
+            m.addSeparator()
         m.addAction("New wheel…", self._new)
         m.addAction("Rename…", self._rename)
-        m.addAction("Duplicate", lambda: (self.store.duplicate(), self._changed_wheel()))
+        m.addAction("Duplicate", lambda: (self._leave(), self.store.duplicate(), self._arrive()))
         m.addAction("Delete…", self._delete)
         if self.undo:
             m.addSeparator()
@@ -446,19 +557,20 @@ class Window(QMainWindow):
         if self._still():
             name = (kit.ask_text(self, "New wheel", "What's it for?", "", "Create") or "").strip()
             if name:
+                self._leave()
                 self.store.new(name)
-                self._changed_wheel()
+                self._arrive()
                 self.add.setFocus()
 
     def _rename(self) -> None:
-        name = (kit.ask_text(self, "Rename wheel", "Name", self.store.wheel["name"], "Rename") or "").strip()
+        name = (kit.ask_text(self, "Rename wheel", "Name", self.store.top["name"], "Rename") or "").strip()
         if name:
-            self.store.wheel["name"] = name
+            self.store.top["name"] = name
             self.store.save()
             self.load()
 
     def _delete(self) -> None:
-        if kit.ask_confirm(self, "Delete wheel", f"Delete {self.store.wheel['name']} and its history? This can't be undone.", "Delete", danger=True):
+        if kit.ask_confirm(self, "Delete wheel", f"Delete {self.store.top['name']}, everything inside it and its history? This can't be undone.", "Delete", danger=True):
             self.store.delete()
             self._changed_wheel()
 
@@ -471,6 +583,7 @@ class Window(QMainWindow):
     def _mute(self) -> None:
         self.store.set("sound", not self.store.get("sound", True))
         self.sound.refresh()
+        self.view.sound_delay = self._delay()
         self._show_mute()
 
     def pick_theme(self) -> None:
@@ -488,6 +601,12 @@ class Window(QMainWindow):
         d.exec()
         self.store.save()
         self._show_mute()
+        self.view.sound_delay = self._delay()
+        smooth = not self.store.get("marker", True)
+        if smooth != self.view.wheel.smooth:
+            self.view.wheel.set_smooth(smooth)
+            self.view._won = None
+            self.view.wake()
         if bool(self.store.get("plain_text", False)) != before:
             self._rebuild()
 
@@ -510,8 +629,11 @@ class Window(QMainWindow):
         self.showNormal() if self.isFullScreen() else self.showFullScreen()
 
     def keyPressEvent(self, e) -> None:
-        if e.key() == Qt.Key_Escape and self.isFullScreen():
-            self.showNormal()
+        if e.key() == Qt.Key_Escape:
+            if self.store.trail:
+                self._back()
+            elif self.isFullScreen():
+                self.showNormal()
         super().keyPressEvent(e)
 
     def changeEvent(self, e) -> None:

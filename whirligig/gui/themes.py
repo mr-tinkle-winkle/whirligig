@@ -1,6 +1,6 @@
 """The theme engine.  ``Theme`` is the base class and draws Plain; the ten themes in ``looks.py`` subclass it.
 
-The wheel is drawn in its own units: the canvas is 400 x 400, the hub is at (200, 222) and the wheel's radius is 158.
+The wheel is drawn in its own units: the canvas is 400 x 400, the wheel's radius is 158 and ``hub()`` says where its centre is.
 Inside ``back``, ``disc``, ``over``, ``front`` the origin is the hub; inside ``marker`` it's the marker's pivot, with the
 tip straight down at y = REACH_PX.
 
@@ -24,13 +24,21 @@ from ..engine import LENGTH, PEG_R, PIVOT
 from . import paint
 from .paint import Pen, at, font, linear, wedge, width_of
 
-R, HUB = 158, (200, 222)
-PIVOT_Y = HUB[1] - PIVOT * R
+R = 158
+TALL, SHORT = 222, 178          # room needed from the hub: on the marker's side, and on the others
 REACH_PX = LENGTH * R
 FONT_DIR = Path(__file__).resolve().parent.parent / "fonts"
 
 PLAIN_WORDS = dict(entries="Entries", history="History", spin="Spin", won="Winner", elim="Remove winner after spin",
                    reset="Put everyone back", add="Add an entry", ready="Flick the wheel, or press Space")
+
+
+def hub(w) -> tuple:
+    """The wheel's centre on the canvas.  It gives way to the marker, so everything fits wherever that is."""
+    if w.smooth:
+        return 200, 200
+    x, y = math.sin(w.mount) * TALL, math.cos(w.mount) * TALL
+    return 200 + (max(SHORT, -x) - max(SHORT, x)) / 2, 200 + (max(SHORT, y) - max(SHORT, -y)) / 2
 
 
 class Theme:
@@ -59,6 +67,7 @@ class Theme:
     label, label_px, label_box = font("", 600), 19, None
     peg, peg_edge, peg_r = "#fff", "#000", 3.6
     hub = 26                                        # labels stay outside this
+    rim = R - 4                                     # the winner lights up as far as this
     squeeze = .5                                    # how small a long label may get before it's cut short
     flash = "#ffffff"
     pixels = None                                   # ("mono", dot) or ("lcd", dot, four colours light to dark)
@@ -119,23 +128,30 @@ class Theme:
             out.append(next((i + t) % k for t in range(k) if (i + t) % k not in ban))
         return out
 
-    def draw_disc(self, p: Pen, entries, wheel) -> None:
-        """Everything that turns.  entries: [(index, name)] in the order of the wheel's edges."""
+    def draw_disc(self, p: Pen, entries, wheel, links=()) -> list:
+        """Everything that turns.  entries: [(index, name)] in the order of the wheel's edges; links: the indexes of
+        those with a wheel inside, which get underlined.
+
+        Returns where each label went, for clicking: (inner radius, outer radius, half its height), or None if there
+        was no room for it.
+        """
         n = len(entries)
         if not n:
             p.path(wedge(0, math.tau, R), "#80808055", "#80808099", 2)
             self.over(p)
-            return
+            return []
+        spots = []
         cols = self.colours([i for i, _ in entries])
         edges = wheel.edges
         for j, (i, _) in enumerate(entries):
             with p.kept():
                 self.disc(p, i, edges[j], edges[j + 1], cols[j], n)
         for j, (i, name) in enumerate(entries):
-            self._label(p, name, edges[j], edges[j + 1], self.ink(cols[j], j, n))
+            spots.append(self._label(p, name, edges[j], edges[j + 1], self.ink(cols[j], j, n), i in links))
         self.over(p)
+        return spots
 
-    def _label(self, p, name, a, b, ink) -> None:
+    def _label(self, p, name, a, b, ink, link):
         x = R * .84
         most = x - self.hub - (11 if self.label_box else 5)
         px = min(self.label_px, (b - a) * 62)
@@ -147,12 +163,15 @@ class Theme:
                 name = name.rstrip("…")[:-1].rstrip() + "…"
             w = width_of(name, self.label, px)
         if px < 4 or not name:
-            return
+            return None
         with p.kept():
             p.q.rotate(math.degrees((a + b) / 2) - 90)
             if self.label_box:
                 p.box(x - w - 5, -px * .64, w + 10, px * 1.28, self.label_box, ink, 1.2)
             p.text(name, x, 0, self.label, px, ink, Qt.AlignRight)
+            if link:
+                p.box(x - w, px * .44, w, max(1, px * .085), ink)
+        return x - w, x, px * .64
 
     def draw_pegs(self, p: Pen, w) -> None:
         for j in range(w.pegs):

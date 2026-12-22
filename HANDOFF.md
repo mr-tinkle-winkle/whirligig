@@ -1,7 +1,7 @@
 # Handoff
 
-State as of 2026-12-22: 0.2.0. Added a checkbox per entry and renamed "Toned-down text" to "Simplified text", which now
-covers the title too. Everything in the README is built and tested. The Nix package and module have
+State as of 2026-12-22: 0.3.0. Added wheels inside entries, a command per entry, a movable marker and an option to hide
+it with the pegs. Fixed click timing. Everything in the README is built and tested. The Nix package and module have
 been evaluated but not built, and the app has only run offscreen: real display, sound and frame pacing are unconfirmed.
 
 ## Map
@@ -11,6 +11,7 @@ been evaluated but not built, and the app has only run offscreen: real display, 
 | `whirligig/engine.py` | the physics and the odds. No Qt. Its docstring explains why the odds are right |
 | `whirligig/parse.py` | pasted text to entries |
 | `whirligig/store.py` | wheels, history and settings in one JSON file |
+| `whirligig/commands.py` | runs an entry's command, detached, and reports early failures |
 | `whirligig/mixer.py` | sound process: mixes into one `pw-play` stream (shared with Saltus) |
 | `whirligig/gui/wheelview.py` | the wheel widget: frame loop, flicking, drawing order |
 | `whirligig/gui/themes.py` | `Theme`, the base class: every hook a theme can override. Draws Plain |
@@ -35,6 +36,14 @@ The GUI tests cover every theme automatically: layout at the smallest window, co
 - **Entries never change under a moving wheel.** Edits wait for the spin to end.
 - **`off` and `out` are separate.** `off` is the checkbox; `out` means removed by winning. "Put everyone back" clears only
   `out`. Ticking an entry clears both.
+- **Inside wheels live in their entry** (`entry["sub"]`). `Store.trail` is the way down to the current one; `Store.top` is the
+  saved wheel it's in. One left with no entries and no history is dropped as a stray click.
+- **Click timing.** `Wheel.hits` holds the exact time each peg reached the marker. The mixer places each click inside the frame,
+  and a free wheel is drawn `sound_delay` (45 ms by default, in Settings) behind the simulation so both arrive together. 45 ms
+  is an estimate from buffer sizes, not a measurement.
+- **Hidden marker means different physics.** The wheel coasts without pegs and the top wins, since a result decided by
+  an invisible bent marker would look wrong. It clicks from slice to slice.
+- **Commands drop `/nix/store` entries from Qt's path variables,** which the Nix wrapper adds and which can crash other Qt apps.
 - **No Qt audio.** It has been silent on NixOS where `pw-play` works.
 - **System 1 and Pocket LCD** are drawn small, reduced to 2 or 4 colours by Qt, then enlarged without smoothing.
 - Playfair Display's licence reserves its name, so the fixed-weight copy is called Maison Display.

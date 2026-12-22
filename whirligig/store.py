@@ -1,6 +1,7 @@
 """Saved wheels and settings, in one JSON file under $XDG_DATA_HOME/whirligig.  No Qt."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 import time
@@ -21,6 +22,14 @@ def entry(name: str, weight: int = 1) -> dict:
     return {"name": name, "weight": int(weight), "off": False, "out": False}
 
 
+def everything(wheel: dict):
+    """Every entry of a wheel and of the wheels inside it."""
+    for e in wheel["entries"]:
+        yield e
+        if e.get("sub"):
+            yield from everything(e["sub"])
+
+
 def on_wheel(e: dict) -> bool:
     return not e["off"] and not e["out"]
 
@@ -30,6 +39,7 @@ class Store:
         self.path = Path(path) if path else data_file()
         self.data = {"settings": {}, "wheels": [], "current": None}
         self.trouble = ""
+        self.trail: list = []           # the entries opened to get to the current wheel; empty at the top
         try:
             got = json.loads(self.path.read_text("utf-8"))
             if not isinstance(got, dict) or not isinstance(got.get("wheels"), list):
@@ -44,8 +54,9 @@ class Store:
             except OSError:
                 pass
         for w in self.wheels:                       # files from 0.1.0 have no "off"
-            for e in w["entries"]:
+            for e in everything(w):
                 e.setdefault("off", False)
+                self._tidy(e)
         if not self.wheels:
             self.new(SAMPLE[0], SAMPLE[1])
 
@@ -73,30 +84,83 @@ class Store:
 
     @property
     def wheel(self) -> dict:
+        """The one on screen, which may be inside an entry of another."""
+        return self.trail[-1]["sub"] if self.trail else self.top
+
+    @property
+    def title(self) -> str:
+        return (self.trail[-1]["name"].strip() or "this entry") if self.trail else self.top["name"]
+
+    # ---- wheels inside entries
+    def open(self, e: dict) -> None:
+        if not e.get("sub"):
+            e["sub"] = {"id": uuid.uuid4().hex, "remove": False, "entries": [], "history": []}
+        self.trail.append(e)
+        self.save()
+
+    def back(self) -> dict:
+        """Up one.  Returns the entry just left."""
+        e = self.trail.pop()
+        self._tidy(e)
+        self.save()
+        return e
+
+    @staticmethod
+    def _tidy(e) -> None:
+        """A wheel nobody put anything on was a stray click."""
+        s = e.get("sub")
+        if s is not None and not s["entries"] and not s["history"]:
+            del e["sub"]
+
+    def go_to(self, wid) -> bool:
+        """Show the wheel with this id, wherever it is."""
+        def look(w, trail):
+            if w["id"] == wid:
+                return trail
+            for e in w["entries"]:
+                if e.get("sub"):
+                    got = look(e["sub"], [*trail, e])
+                    if got is not None:
+                        return got
+            return None
+        for w in self.wheels:
+            t = look(w, [])
+            if t is not None:
+                self.data["current"], self.trail = w["id"], t
+                return True
+        return False
+
+    @property
+    def top(self) -> dict:
         return next((w for w in self.wheels if w["id"] == self.data["current"]), self.wheels[0])
 
     def choose(self, wid) -> None:
+        self.trail = []
         self.data["current"] = wid
         self.save()
 
     def new(self, name: str, entries=()) -> dict:
         w = {"id": uuid.uuid4().hex, "name": name, "remove": False, "entries": [entry(*e) for e in entries], "history": []}
         self.wheels.append(w)
+        self.trail = []
         self.data["current"] = w["id"]
         self.save()
         return w
 
     def duplicate(self) -> dict:
-        w = self.wheel
-        n = self.new(w["name"] + " copy", [(e["name"], e["weight"]) for e in w["entries"]])
-        n["remove"] = w["remove"]
-        for new, old in zip(n["entries"], w["entries"]):
-            new["off"] = old["off"]
+        w = self.top
+        n = self.new(w["name"] + " copy")
+        n["remove"], n["entries"] = w["remove"], copy.deepcopy(w["entries"])
+        for e in everything(n):
+            e["out"] = False
+            if e.get("sub"):
+                e["sub"].update(id=uuid.uuid4().hex, history=[])
         self.save()
         return n
 
     def delete(self) -> None:
-        self.wheels.remove(self.wheel)
+        self.wheels.remove(self.top)
+        self.trail = []
         if not self.wheels:
             self.new("New wheel")
         self.data["current"] = self.wheels[0]["id"]

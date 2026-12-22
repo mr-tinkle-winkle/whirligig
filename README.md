@@ -11,6 +11,11 @@ ends up over; nothing is chosen beforehand.
 - Weights from 1 to 99. Heavier entries get wider slices, with the exact chance shown beside each.
 - Flick the wheel by hand, press the button, or press Space.
 - A checkbox on every entry takes it off the wheel without deleting it.
+- Wheels inside entries. The wheel button on an entry puts one there or opens it; so does clicking the entry's underlined
+  name on the wheel. They nest to any depth.
+- A command for any entry (the arrow on its row), run in the shell when it wins. `$WHIRLIGIG_ENTRY` and `$WHIRLIGIG_WHEEL`
+  hold the names.
+- The marker can be dragged anywhere round the rim, in steps of 15 degrees or freely with Shift, or hidden with the pegs.
 - Saved wheels, each with its own entries and history.
 - Paste a list: one entry per line, with `x3` (or `, 3`) for a weight.
 - Optional removal of each winner until one is left.
@@ -44,6 +49,7 @@ inputs.whirligig.nixosModules.default
 | Ctrl+V | Paste a list |
 | Ctrl+Z | Undo removing or pasting entries |
 | Ctrl+N | New wheel |
+| Esc, Alt+Left | Back out of a wheel inside another |
 | F11 | Full screen |
 
 Wheels are kept in `~/.local/share/whirligig/whirligig.json`.

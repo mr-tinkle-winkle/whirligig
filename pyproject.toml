@@ -1,6 +1,6 @@
 [project]
 name = "whirligig"
-version = "0.2.0"
+version = "0.3.0"
 description = "Spin a wheel with real pegs and a real, springy marker"
 requires-python = ">=3.11"
 dependencies = ["PySide6"]

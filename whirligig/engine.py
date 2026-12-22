@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 import random
+from bisect import bisect_right
 from functools import reduce
 
 TAU = math.tau
@@ -31,6 +32,7 @@ SPRING, MARKER_INERTIA, MARKER_DAMP = .42, .0004, .0062
 STIFF, CONTACT_DAMP = 300, .02
 DRAG, FRICTION = .13, .3
 STOP = .95              # the marker can't swing further than this
+SMOOTH_FRICTION = 1.0   # stands in for what the pegs would have taken
 STILL_FOR = .35         # seconds at rest before the result counts
 _COS_REACH = (PEG_R ** 2 + PIVOT ** 2 - LENGTH ** 2) / (2 * PEG_R * PIVOT)
 REACH = math.acos(_COS_REACH)       # a peg further round than this can't touch the marker
@@ -41,10 +43,15 @@ class Wheel:
         self.rng = rng or random.Random()
         self.angle = self.speed = 0.0           # of the wheel
         self.tilt = self.tilt_speed = 0.0       # of the marker; + means its tip is pushed clockwise
+        self.mount = self.mount_speed = 0.0     # where round the rim the marker is fixed; 0 is the top
+        self.moving = False                     # the marker is being carried round: the wheel stays put
         self.drag = 1.0
+        self.smooth = False                     # no pegs and no marker: it coasts, and the top of the wheel wins
         self.held = False                       # a hand is on it: speed is whatever the hand does
         self.still = 0.0
-        self.clicks = 0                         # pegs that have slipped past the marker, ever
+        self.time = 0.0                         # seconds simulated
+        self.hits: list = []                    # when a peg reached the marker; whoever plays them empties it
+        self.touching: set = set()
         self.phase = 0.0                        # how far the pegs are turned from the slices
         self.side: dict = {}
         self.set_weights(weights)
@@ -62,7 +69,7 @@ class Wheel:
             s += x
             self.edges.append(s / total * TAU)
         self.phase = 0.0 if self.aligned else self.phase
-        self.side = {}
+        self.side, self.touching = {}, set()
         self.still = 0.0
 
     def launch(self, speed: float) -> None:
@@ -71,24 +78,55 @@ class Wheel:
         self.drag = self.rng.uniform(.35, 1.85)     # so the same push never means the same slice
         if not self.aligned:
             self.phase = self.rng.uniform(0, TAU / self.pegs)
-            self.side = {}
+            self.side, self.touching = {}, set()
+
+    def carry(self, on: bool) -> None:
+        """Pick the marker up, or put it down."""
+        self.moving, self.mount_speed, self.speed, self.still = on, 0.0, 0.0, 0.0
+        if not on:
+            self.mount %= TAU
+            self.side, self.touching = {}, set()
 
     def push(self) -> None:
         """The button's spin: a random strength."""
         self.launch(self.rng.uniform(13, 24))
 
+    def set_smooth(self, on: bool) -> None:
+        self.smooth = on
+        self.tilt = self.tilt_speed = self.still = 0.0
+        self.side, self.touching = {}, set()
+
+    def _coast(self, n: int) -> None:
+        edges = self.edges
+        here = bisect_right(edges, -self.angle % TAU)
+        for _ in range(n):
+            self.time += DT
+            if not self.held:
+                v = self.speed * (1 - DRAG * self.drag * DT)
+                self.speed = 0.0 if abs(v) <= SMOOTH_FRICTION * DT else v - math.copysign(SMOOTH_FRICTION * DT, v)
+            self.angle += self.speed * DT
+            now = bisect_right(edges, -self.angle % TAU)
+            if now != here:                     # with no pegs to see, it clicks from slice to slice
+                here = now
+                self.hits.append(self.time)
+            self.still = self.still + DT if not self.held and not self.speed else 0.0
+
     def step(self, n: int = 1) -> None:
+        if self.smooth:
+            return self._coast(n)
         gap, sin, cos, atan2, sqrt = TAU / self.pegs, math.sin, math.cos, math.atan2, math.sqrt
         spring, side, pp = self.spring, self.side, PEG_R * PIVOT
+        touching = self.touching
         for _ in range(n):
+            self.time += DT
             on_marker = -spring * self.tilt - MARKER_DAMP * self.tilt_speed
             on_wheel = 0.0
-            turned = self.angle + self.phase
+            turned = self.angle + self.phase - self.mount
             first, last = math.ceil((-REACH - turned) / gap), math.floor((REACH - turned) / gap)
             if side:
                 for j in [j for j in side if not first <= j <= last]:
                     del side[j]
-                    self.clicks += 1
+                    touching.discard(j)
             for j in range(first, last + 1):
                 a = j * gap + turned
                 ca = cos(a)
@@ -99,9 +137,14 @@ class Wheel:
                 if s is None:
                     s = side[j] = 1 if self.tilt >= at else -1
                 deep = s * (at - self.tilt) + PEG_SIZE / sqrt(r2)
+                if -.02 < a < .02 and j not in touching:
+                    # A click as each peg reaches the marker, once, even if the marker is still bent from the last one
+                    # and this one never quite touches it.  Clicking on contact alone skips pegs on a crowded wheel.
+                    touching.add(j)
+                    self.hits.append(self.time)
                 if deep > 0:
                     lever = (pp * ca - PEG_R * PEG_R) / r2
-                    t = STIFF * deep + CONTACT_DAMP * s * (lever * self.speed - self.tilt_speed)
+                    t = STIFF * deep + CONTACT_DAMP * s * (lever * (self.speed - self.mount_speed) - self.tilt_speed)
                     if t > 0:
                         on_marker += s * t
                         on_wheel -= s * t * lever
@@ -110,6 +153,9 @@ class Wheel:
             if abs(self.tilt) > STOP:
                 self.tilt = math.copysign(STOP, self.tilt)
                 self.tilt_speed *= -.3
+            if self.moving:
+                self.mount += self.mount_speed * DT
+                continue
             if self.held:
                 self.angle += self.speed * DT
                 continue
@@ -120,12 +166,12 @@ class Wheel:
 
     @property
     def at_rest(self) -> bool:
-        return not self.held and self.still >= STILL_FOR
+        return not self.held and not self.moving and self.still >= STILL_FOR
 
     def winner(self) -> int:
         """The slice under the marker's tip."""
         tip = math.atan2(LENGTH * math.sin(self.tilt), PIVOT - LENGTH * math.cos(self.tilt))
-        a = (tip - self.angle) % TAU
+        a = (tip + (0 if self.smooth else self.mount) - self.angle) % TAU
         for i in range(len(self.edges) - 2):
             if a < self.edges[i + 1]:
                 return i

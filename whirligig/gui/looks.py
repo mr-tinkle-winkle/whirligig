@@ -7,7 +7,7 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QPainter, QPainterPath
 
 from .paint import at, font, gear, linear, radial, scatter, wedge
-from .themes import REACH_PX, R, Theme
+from .themes import REACH_PX, R, Theme, hub
 
 TAU = math.tau
 
@@ -258,6 +258,7 @@ class HiFi(Theme):
 
 class Clockwork(Theme):
     hub = 42
+    rim = R - 12
     id, name = "clock", "Clockwork"
     blurb = "Pegs become gear teeth, and the marker is the pawl that catches them."
     words = dict(entries="Movements", history="Logbook", spin="Wind the spring", won="The mechanism rests on", elim="Remove the part once used",
@@ -284,7 +285,8 @@ class Clockwork(Theme):
     def back(self, p, w):
         for x, y, r, n, k in ((-150, -150, 34, 14, -3.2), (152, 138, 38, 16, -2.8), (-152, 142, 30, 12, -3.6)):
             with p.kept():
-                p.q.translate(x, y)
+                hx, hy = hub(w)
+                p.q.translate(x + 200 - hx, y + 222 - hy)       # these stay put when the wheel makes room for the marker
                 turned(p, w.angle * k)
                 p.path(gear(r, n, 7), "#6d4d20", "#2b1c08", 1.5)
                 p.circle(0, 0, r * .62, "#211d1c", "#2b1c08")
@@ -296,6 +298,8 @@ class Clockwork(Theme):
 
     def under(self, p, w):
         p.circle(0, 0, R - 6, "#8d6428", "#1d1207", 2)
+        if w.smooth:                    # the teeth are its pegs
+            return
         for i in range(w.pegs):
             with p.kept():
                 turned(p, w.phase + i / w.pegs * TAU)

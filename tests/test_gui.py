@@ -342,3 +342,257 @@ def test_no_unscoped_stylesheets(win):
     for w in [win, *win.findChildren(QWidget)]:
         s = w.styleSheet().strip()
         assert not s or "{" in s, (w, s)
+
+
+def inside(win, i=0, names=("Horror", "Comedy", "Heist")):
+    click(win.rows[i].inside)
+    win._extend([(n, 1) for n in names])
+    QTest.qWait(150)
+
+
+def on_label(win, j):
+    """Where slice j's name is, in the view."""
+    import math
+    from PySide6.QtCore import QPointF
+    from whirligig.gui.themes import hub
+    v, w = win.view, win.view.wheel
+    v.grab()
+    while not w.at_rest:
+        w.step(24)
+    a = w.angle + (w.edges[j] + w.edges[j + 1]) / 2
+    r, sq = sum(v._spots[j][:2]) / 2, v._square()
+    k, (hx, hy) = sq.width() / 400, hub(w)
+    return QPointF(sq.x() + (hx + math.sin(a) * r) * k, sq.y() + (hy - math.cos(a) * r) * k).toPoint()
+
+
+def test_make_and_leave_an_inside_wheel(win):
+    assert not win.crumbs.isVisible() and not win.rows[0].inside.lit
+    inside(win)
+    assert win.crumbs.isVisible() and win.where.text() == "Movie" and len(win.view.entries) == 3
+    click(win.go)
+    finish(win)
+    won = win.result.name
+    assert won in ("Horror", "Comedy", "Heist")
+    click(win.up)
+    assert not win.crumbs.isVisible() and len(win.view.entries) == 6 and win.rows[0].inside.lit
+    assert win.view.links == {0} and not win.store.wheel["history"]
+    click(win.rows[0].inside)
+    assert win.result.name == won                   # just as it was left
+    QTest.keyClick(win, Qt.Key_Escape)
+    assert not win.store.trail
+
+
+def test_clicking_the_name_on_the_wheel(win):
+    inside(win)
+    win._back()
+    click(win.go)
+    finish(win)
+    result, angle = win.result.name, win.view.wheel.angle
+    QTest.mouseClick(win.view, Qt.LeftButton, pos=on_label(win, 1))        # Board game: nothing inside
+    QTest.qWait(150)
+    assert not win.store.trail
+    win._tell, win.view.wheel.angle = ("x", result), angle
+    QTest.mouseClick(win.view, Qt.LeftButton, pos=on_label(win, 0))
+    assert [e["name"] for e in win.store.trail] == ["Movie"]
+    win._back()
+    assert win.result.name == result and win.view.wheel.angle == angle
+
+
+def test_a_flick_that_starts_on_a_link_is_still_a_flick(win):
+    inside(win)
+    win._back()
+    at = on_label(win, 0)
+    v = win.view
+    QTest.mousePress(v, Qt.LeftButton, pos=at)
+    assert not v.wheel.held
+    for d in (12, 40, 90, 150):
+        QTest.qWait(8)
+        QTest.mouseMove(v, at + QPoint(d, 0))
+    assert v.wheel.held
+    QTest.mouseRelease(v, Qt.LeftButton, pos=at + QPoint(150, 0))
+    assert not win.store.trail and v.running
+
+
+def test_not_during_a_spin(win):
+    win.view.spin()
+    click(win.rows[0].inside)
+    assert not win.store.trail and win.view.running
+
+
+def test_winner_with_a_wheel_inside_is_still_removed(win):
+    win.remove.setChecked(True)
+    click(win.go)
+    finish(win)
+    e = win._loser
+    win._open(e)
+    assert e["out"]
+    win._back()
+    assert len(win.view.entries) == 5
+
+
+def test_unlink_and_undo(win, monkeypatch):
+    inside(win)
+    monkeypatch.setattr(kit, "ask_confirm", lambda *a, **k: True)
+    win._unlink()
+    assert not win.store.trail and not win.rows[0].inside.lit
+    win._undo()
+    assert win.rows[0].inside.lit and len(win.store.wheel["entries"][0]["sub"]["entries"]) == 3
+
+
+def test_undo_reaches_into_an_inside_wheel(win):
+    inside(win)
+    click(win.rows[1].gone)
+    win._back()
+    win._undo()
+    assert [e["name"] for e in win.store.trail] == ["Movie"] and len(win.rows) == 3
+
+
+@pytest.mark.parametrize("k", ALL)
+def test_without_marker_and_pegs(win, k):
+    win.store.set("marker", False)
+    win.store.set("theme", k)
+    win._rebuild()
+    assert win.view.wheel.smooth
+    win.view.spin()
+    win.view.grab()
+    finish(win)
+    w = win.view.wheel
+    i = w.winner()
+    assert w.edges[i] <= -w.angle % (2 * 3.141592653589793) <= w.edges[i + 1]     # the one at the top
+    assert win.view._won and win.result.name == win.on_wheel[i]["name"]
+    win.view.grab()
+
+
+def test_marker_setting(win):
+    s = Settings(win.store, win.sound, win)
+    s.show()
+    click(s.boxes["marker"])
+    assert win.store.get("marker") is False
+
+
+def drag_marker(win, to_degrees, shift=False):
+    import math
+    from PySide6.QtCore import QPointF
+    from PySide6.QtTest import QTest as T
+    from whirligig.gui.themes import hub
+    v, w = win.view, win.view.wheel
+    v.grab()
+    while not w.at_rest:
+        w.step(24)
+
+    def spot(a):
+        sq, (hx, hy) = v._square(), hub(w)
+        k = sq.width() / 400
+        return QPointF(sq.x() + (hx + math.sin(a) * 190) * k, sq.y() + (hy - math.cos(a) * 190) * k).toPoint()
+    start, end = w.mount, math.radians(to_degrees)
+    T.mousePress(v, Qt.LeftButton, pos=spot(start))
+    assert w.moving
+    mods = Qt.ShiftModifier if shift else Qt.NoModifier
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QMouseEvent
+    for i in range(1, 13):
+        at = QPointF(spot(start + (end - start) * i / 12))
+        QApplication.sendEvent(v, QMouseEvent(QEvent.MouseMove, at, v.mapToGlobal(at), Qt.NoButton, Qt.LeftButton, mods))
+        v.advance(.03, i)
+    T.mouseRelease(v, Qt.LeftButton, pos=spot(end))
+
+
+def test_marker_moves_in_steps(win):
+    import math
+    angle, heard = win.view.wheel.angle, []
+    win.view.ticked.connect(lambda *_: heard.append(1))
+    drag_marker(win, 97)
+    w = win.view.wheel
+    assert abs(math.degrees(w.mount) - 90) < .01 and len(heard) >= 2
+    assert abs(w.angle - angle) < .3 and not win.view.running and not win.store.wheel["history"]
+    assert abs(win.store.get("mount") - w.mount) < 1e-9
+    click(win.go)
+    finish(win)
+    tip = (w.mount - w.angle) % (2 * math.pi)
+    i = w.winner()
+    middle = (w.edges[i] + w.edges[i + 1]) / 2
+    off = (tip - middle + math.pi) % (2 * math.pi) - math.pi
+    assert abs(off) < middle - w.edges[i] + .2 and win.result.name == win.on_wheel[i]["name"]
+
+
+def test_marker_goes_anywhere_with_shift(win):
+    import math
+    drag_marker(win, 97, shift=True)
+    assert 94 < math.degrees(win.view.wheel.mount) < 100 and abs(math.degrees(win.view.wheel.mount) - 90) > 3
+
+
+def test_moving_the_marker_forgets_the_result(win):
+    click(win.go)
+    finish(win)
+    drag_marker(win, 180)
+    assert win.result.name == "" and len(win.store.wheel["history"]) == 1
+
+
+def test_everything_fits_wherever_the_marker_is():
+    import math
+    from whirligig.engine import Wheel
+    from whirligig.gui.themes import hub
+    w = Wheel((1, 1))
+    for d in range(0, 360, 5):
+        w.mount = math.radians(d)
+        x, y = hub(w)
+        ends = [(x + math.sin(w.mount) * 218, y - math.cos(w.mount) * 218), (x - 177, y - 177), (x + 177, y + 177)]
+        assert all(0 <= v <= 400 for e in ends for v in e), (d, ends)
+
+
+def test_the_picture_waits_for_the_sound(win):
+    v = win.view
+    v.timer.stop()
+    v.sound_delay = .1
+    v.spin()
+    v.timer.stop()
+    for i in range(60):
+        v.advance(1 / 60, i / 60)
+    w, seen = v.wheel, v.seen()
+    assert abs(v._lag - .1) < 1e-9 and 0 < w.angle - seen.angle < abs(w.speed) * .1 * 1.4
+    v.wheel.held, v._want = True, w.angle
+    v.advance(1 / 60, 2)
+    assert v.seen().angle == w.angle                # not while it's in the hand
+    w.held = False
+
+
+def test_command_runs_when_it_wins(win, tmp_path):
+    out = tmp_path / "won"
+    for r in win.rows:
+        click(r.drop)
+        QTest.keyClicks(r.command, f'echo "$WHIRLIGIG_ENTRY" >> "{out}"')
+        assert r.drop.lit and r.test.isEnabled()
+    click(win.go)
+    assert not out.exists()
+    finish(win)
+    for _ in range(100):
+        QTest.qWait(20)
+        if out.exists() and out.read_text():
+            break
+    assert out.read_text().strip() == win.result.name
+    win.store.save()
+    assert "won" in Store(win.store.path).wheel["entries"][0]["run"]
+
+
+def test_a_failing_command_says_so(win, monkeypatch):
+    said = []
+    monkeypatch.setattr(kit, "show_message", lambda *a, **k: said.append(a))
+    click(win.rows[0].drop)
+    QTest.keyClicks(win.rows[0].command, "echo oh no >&2; false")
+    click(win.rows[0].test)
+    for _ in range(100):
+        QTest.qWait(30)
+        if said:
+            break
+    assert "oh no" in said[0][2] and not win.watching.isActive()
+
+
+def test_command_line_opens_and_closes(win):
+    r = win.rows[2]
+    assert r.more_line is None and r.height() == 40
+    click(r.drop)
+    QTest.qWait(30)
+    assert r.more_line.isVisible() and r.height() == 82
+    click(r.drop)
+    QTest.qWait(30)
+    assert r.height() == 40

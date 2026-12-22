@@ -76,15 +76,15 @@ class Sound(QObject):
             return f"Sound isn't working: {self.status[4:]}."
         return f"Playing through {self.status[3:]}." if self.status.startswith("on ") else ""
 
-    def _play(self, name, gain) -> None:
+    def _play(self, name, gain, after=0.0) -> None:
         if self.on and self.volume > 0:
-            self._send("play", str(DIR / self.theme / f"{name}.wav"), round(self.volume * gain, 3))
+            self._send("play", str(DIR / self.theme / f"{name}.wav"), round(self.volume * gain, 3), False, round(after, 4))
 
-    def tick(self, speed: float) -> None:
-        """A peg slipped past.  Softer when they come fast, or they'd add up to a roar."""
+    def tick(self, speed: float, after: float = 0.0) -> None:
+        """A peg struck the marker.  Softer when they come fast, or they'd add up to a roar."""
         if self.ticks:
             self._last = random.choice([i for i in (1, 2, 3) if i != self._last])
-            self._play(f"tick{self._last}", 1 / (1 + abs(speed) * .07))
+            self._play(f"tick{self._last}", 1 / (1 + abs(speed) * .07), after)
 
     def win(self) -> None:
         if self.fanfare:

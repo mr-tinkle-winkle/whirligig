@@ -126,8 +126,26 @@ class Settings(kit.ThemedDialog):
                 self.bar.set_value(int(store.get("volume", 70)))
                 self.bar.value_changed.connect(self._volume)
                 self.lay.addWidget(self.bar)
+        self.late = QWidget()
+        row = QHBoxLayout(self.late)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.delay = kit.CustomSpinBox()
+        self.delay.setRange(0, 400)
+        self.delay.setSingleStep(5)
+        self.delay.setSuffix(" ms")
+        self.delay.setValue(int(store.get("sound_delay", 45)))
+        self.delay.setMinimumWidth(110)
+        self.delay.setToolTip("If clicks come after the pegs hit, raise this. If they come before, lower it. Bluetooth needs a lot more.")
+        self.delay.valueChanged.connect(lambda v: self._set("sound_delay", v))
+        words = self.label("Sound delay")
+        words.setToolTip(self.delay.toolTip())
+        row.addWidget(words, 1)
+        row.addWidget(self.delay)
+        self.lay.addWidget(self.late)
         self.lay.addSpacing(10)
         self._check("plain_text", "Simplified text", False)
+        self._check("marker", "Show the marker and pegs", True)
+        self.boxes["marker"].setToolTip("Without them the wheel coasts to a stop, and the slice at the top wins and lights up")
         self.status = self.label(sound.describe(), dim=True)
         sound.changed.connect(self._status)
         self.lay.addWidget(self.status)
@@ -160,7 +178,7 @@ class Settings(kit.ThemedDialog):
 
     def _show_on(self) -> None:
         on = self.boxes["sound"].isChecked()
-        for w in (self.bar, self.boxes["ticks"], self.boxes["fanfare"]):
+        for w in (self.bar, self.boxes["ticks"], self.boxes["fanfare"], self.late):
             w.setVisible(on)
 
     def _status(self) -> None:

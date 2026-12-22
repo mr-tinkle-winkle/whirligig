@@ -4,7 +4,7 @@ It mixes every sound into one stream and feeds that to ``pw-play`` (or paplay, a
 and Afterglow use.  One open stream means a click is heard in a few hundredths of a second; starting a player
 per click takes far longer.  Standard library only: it's started by file path, outside the package.
 
-In  (a JSON list per line): ["load", path] ["play", path, gain, solo?] ["bed", path, gain] ["level", gain] ["unbed"]
+In  (a JSON list per line): ["load", path] ["play", path, gain, solo?, seconds from now?] ["bed", path, gain] ["level", gain] ["unbed"]
                             ["awake", bool] ["quit"]
 Out (a line each):          "on <player>"   "off <why>"
 """
@@ -64,7 +64,7 @@ class Mixer:
                     if len(self.cache) > 160:
                         self.cache.pop(next(iter(self.cache)))
                     self.cache[key] = read(c[1])
-                self.q.put((c[0], self.cache[key], c[2] if len(c) > 2 else 1.0, time.monotonic(), len(c) > 3 and c[3]))
+                self.q.put((c[0], self.cache[key], c[2] if len(c) > 2 else 1.0, time.monotonic(), len(c) > 3 and c[3], c[4] if len(c) > 4 else 0.0))
             except (OSError, EOFError, wave.Error) as e:
                 print(f"whirligig: can't read {c[1]}: {e}", file=sys.stderr)
         else:
@@ -76,7 +76,7 @@ class Mixer:
                 if c[4]:
                     for v in self.voices:
                         v[4] = v[3]                       # two notes at once would beat against each other
-                self.voices = self.voices[-11:] + [[c[1], 0, c[2], c[4], False]]
+                self.voices = self.voices[-11:] + [[c[1], -int(max(0.0, c[5] - (time.monotonic() - c[3])) * RATE), c[2], c[4], False]]
         elif c[0] == "bed":
             self.bed, self.bed_at, self.bed_gain, self.bed_want = c[1], 0, c[2], c[2]
         elif c[0] == "level":
@@ -177,7 +177,13 @@ class Mixer:
     def block(self):
         out, keep = None, []
         for v in self.voices:
-            s, g = v[0][v[1]:v[1] + BLOCK], v[2]
+            if v[1] <= -BLOCK:                              # not yet
+                v[1] += BLOCK
+                keep.append(v)
+                continue
+            s, g = v[0][max(0, v[1]):v[1] + BLOCK], v[2]
+            if v[1] < 0:
+                s = array.array("h", bytes(-2 * v[1])) + s
             v[1] += BLOCK
             if v[1] < len(v[0]):
                 keep.append(v)
