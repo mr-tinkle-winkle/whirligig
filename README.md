@@ -16,6 +16,8 @@ ends up over; nothing is chosen beforehand.
 - A command for any entry (the arrow on its row), run in the shell when it wins. `$WHIRLIGIG_ENTRY` and `$WHIRLIGIG_WHEEL`
   hold the names.
 - The marker can be dragged anywhere round the rim, in steps of 15 degrees or freely with Shift, or hidden with the pegs.
+- A random theme on each start, from the themes ticked for it, and a theme of its own for any wheel, including those inside
+  entries.
 - Saved wheels, each with its own entries and history.
 - Paste a list: one entry per line, with `x3` (or `, 3`) for a weight.
 - Optional removal of each winner until one is left.

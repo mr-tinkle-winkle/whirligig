@@ -7,20 +7,26 @@ from PySide6.QtWidgets import QApplication, QGridLayout, QHBoxLayout, QPlainText
 
 from .. import qt_ui_kit as kit
 from ..parse import parse_list
-from .parts import Drawn, crisp, preview
-from .themes import all_themes
+from .parts import Drawn, Tab, crisp, preview
+from .themes import all_themes, get
 
 CARD, PIC = 286, 270
 
 
 class ThemeCard(Drawn):
-    def __init__(self, cls, now, simple):
+    def __init__(self, cls, simple):
         super().__init__(cls.name)
-        self.cls, self.now, self.simple, self.pic = cls, now, simple, None
+        self.cls, self.simple, self.pic = cls, simple, None
+        self.now = False                # in use
+        self.ticked = None              # for the random choice: True or False, or None when that isn't being shown
         self.setObjectName("theme-" + cls.id)
-        self.setAccessibleName(f"{cls.name}. {cls.blurb}")
         self.setFixedSize(CARD, 226)
         self.setToolTip(cls.blurb)
+
+    def show_state(self, now, ticked) -> None:
+        self.now, self.ticked = now, ticked
+        self.setAccessibleName(f"{self.cls.name}. {self.cls.blurb}" + (" In use." if now else " Included." if ticked else ""))
+        self.update()
 
     def make(self) -> None:
         self.pic = preview(self.cls(), PIC, self.devicePixelRatioF(), self.simple)
@@ -30,32 +36,62 @@ class ThemeCard(Drawn):
         q = QPainter(self)
         p, s = crisp(q), kit.current_style()
         r = min(10, s.corner_radius) if s.rounded_corners else 0
-        lit = self.now or self.hasFocus() or self.underMouse()
-        p.box(1.5, 1.5, CARD - 3, 223, s.surface, s.outline if lit else s.border, 3 if self.now or self.hasFocus() else 1.5, r)
+        on = self.now or bool(self.ticked)
+        lit = on or self.hasFocus() or self.underMouse()
+        p.box(1.5, 1.5, CARD - 3, 223, s.surface, s.outline if lit else s.border, 3 if on or self.hasFocus() else 1.5, r)
         if self.pic:
+            q.setOpacity(.45 if self.ticked is False else 1)
             q.drawPixmap(8, 8, self.pic)
+            q.setOpacity(1)
         q.setPen(QColor(s.text))
         f = QApplication.font()
         f.setBold(True)
         q.setFont(f)
         q.drawText(12, 188, CARD - 24, 32, Qt.AlignVCenter | Qt.AlignLeft, self.cls.name + ("  (in use)" if self.now else ""))
+        if self.ticked is not None:
+            x, y = CARD - 34, 194
+            p.box(x, y, 20, 20, s.base, s.text, 1.6, 5 if s.rounded_corners else 0)
+            if self.ticked:
+                p.lines([(x + 4.5, y + 10.5), (x + 8.5, y + 14.5), (x + 15.5, y + 5.5)], s.text, 2.4)
         q.end()
 
 
 class ThemePicker(kit.ThemedDialog):
-    """Click a picture to use that theme."""
-    chosen = Signal(str)
-    toned = Signal(bool)
+    """Three ways to choose: one theme for everything, one for the wheel on screen, or a random one each time.
 
-    def __init__(self, now: str, plain_text: bool, parent=None):
+    It writes to the store; whoever opened it then compares ``store.look()`` with what's showing.
+    """
+    ALL, ONE, RANDOM = range(3)
+
+    def __init__(self, store, parent=None):
         super().__init__("Themes", parent)
-        self.now, self.plain_text = now, plain_text
-        box = kit.CustomCheckBox("Simplified text")
-        box.setToolTip("Simple words, like Spin and Winner, instead of each theme's own")
-        box.setChecked(plain_text)
-        box.toggled.connect(self._tone)
-        self.simple = box
-        self.lay.addWidget(box)
+        self.store, self.known = store, list(all_themes())
+        t = get(store.look())
+        tabs = QHBoxLayout()
+        tabs.setSpacing(0)
+        self.tabs = [Tab(t, "All wheels"), Tab(t, "This wheel"), Tab(t, "Random")]
+        for i, b in enumerate(self.tabs):
+            b.setAutoExclusive(True)
+            b.clicked.connect(lambda _=0, i=i: self.show_mode(i))
+            tabs.addWidget(b, 1)
+        self.lay.addLayout(tabs)
+
+        self.on = kit.CustomCheckBox("Pick a random theme each time Whirligig opens")
+        self.on.setChecked(bool(store.get("random", False)))
+        self.on.toggled.connect(self._random)
+        self.lay.addWidget(self.on)
+        self.note = self.label("", dim=True)
+        self.lay.addWidget(self.note)
+        row = QHBoxLayout()
+        self.none, self.every, self.now, self.off = (kit.CustomButton(x) for x in ("Untick all", "Tick all", "Pick one now", "Remove its theme"))
+        for b, do in ((self.none, lambda: self._tick([])), (self.every, lambda: self._tick(self.known)), (self.now, self._roll), (self.off, lambda: self._wear(None))):
+            b.setFixedHeight(32)
+            b.setMinimumWidth(b.fontMetrics().horizontalAdvance(b.text()) + 26)
+            b.clicked.connect(do)
+            row.addWidget(b)
+        row.addStretch(1)
+        self.lay.addLayout(row)
+
         self.holder = QWidget()
         self.grid = QGridLayout(self.holder)
         self.grid.setContentsMargins(2, 2, 12, 2)
@@ -69,27 +105,57 @@ class ThemePicker(kit.ThemedDialog):
             w.setAutoFillBackground(False)
         self.lay.addWidget(area, 1)
         row = QHBoxLayout()
+        self.simple = kit.CustomCheckBox("Simplified text")
+        self.simple.setToolTip("Simple words, like Spin and Winner, instead of each theme's own")
+        self.simple.setChecked(bool(store.get("plain_text", False)))
+        self.simple.toggled.connect(self._simplify)
         close = kit.CustomButton("Close")
         close.setMinimumSize(96, 32)
         close.clicked.connect(self.reject)
+        row.addWidget(self.simple)
         row.addStretch(1)
         row.addWidget(close)
         self.lay.addLayout(row)
         room = (parent.screen() if parent else self.screen()).availableGeometry()
         self.across = max(1, min(3, (room.width() - 140) // (CARD + 12)))
         self.resize(self.across * (CARD + 12) + 60, min(room.height() - 80, 830))
-        self.timer = QTimer(self, interval=0, timeout=self._one)
-        self._fill()
-
-    def _fill(self) -> None:
         self.cards = []
         for i, cls in enumerate(all_themes().values()):
-            c = ThemeCard(cls, cls.id == self.now, self.plain_text)
+            c = ThemeCard(cls, self.simple.isChecked())
             c.clicked.connect(lambda _=0, k=cls.id: self._pick(k))
             self.grid.addWidget(c, i // self.across, i % self.across)
             self.cards.append(c)
         self.todo = list(self.cards)
+        self.timer = QTimer(self, interval=0, timeout=self._one)
         self.timer.start()
+        close.setFocus()                # or the first tab gets it, and looks chosen
+        self.show_mode(self.ONE if store.wheel.get("theme") else self.RANDOM if store.get("random") else self.ALL)
+
+    def show_mode(self, mode) -> None:
+        self.mode = mode
+        self.tabs[mode].setChecked(True)
+        s, own = self.store, self.store.wheel.get("theme")
+        name = s.title
+        stays = f" {name} keeps its own." if own else ""
+        ticked = s.random_from(self.known)
+        if mode == self.ALL:
+            say = "Click a theme to use it for every wheel." + stays + (" This turns random off." if s.get("random") else "")
+        elif mode == self.ONE:
+            say = f"Click a theme to use it only for {name}" + (" and the wheels inside it." if any(e.get("sub") for e in s.wheel["entries"]) else ".")
+        else:
+            say = ("Tick at least one theme to choose from." if not ticked else f"{len(ticked)} of {len(self.known)} themes to choose from. Click to add or remove.") + stays
+        self.note.setText(say)
+        for w in (self.on, self.none, self.every, self.now):
+            w.setVisible(mode == self.RANDOM)
+        self.now.setEnabled(bool(ticked))
+        self.off.setVisible(mode == self.ONE and bool(own))
+        usual = (s.rolled or s.get("theme", "folk")) if s.get("random") else s.get("theme", "folk")
+        for c in self.cards:
+            k = c.cls.id
+            if mode == self.RANDOM:
+                c.show_state(False, k in ticked)
+            else:
+                c.show_state(k == (usual if mode == self.ALL else own), None)
 
     def _one(self) -> None:
         """One picture at a time, so the box opens at once."""
@@ -98,16 +164,38 @@ class ThemePicker(kit.ThemedDialog):
         else:
             self.timer.stop()
 
-    def _tone(self, on) -> None:
-        self.plain_text = on
+    def _simplify(self, on) -> None:
+        self.store.set("plain_text", on)
         for c in self.cards:
             c.simple = on
         self.todo = list(self.cards)
         self.timer.start()
-        self.toned.emit(on)
 
     def _pick(self, k) -> None:
-        self.chosen.emit(k)
+        if self.mode == self.RANDOM:
+            ticked = self.store.random_from(self.known)
+            self._tick([x for x in self.known if (x in ticked) != (x == k)])
+        elif self.mode == self.ONE:
+            self._wear(k)
+        else:
+            self.store.set("random", False)
+            self.store.set("theme", k)
+            self.accept()
+
+    def _wear(self, k) -> None:
+        self.store.wear(k)
+        self.accept()
+
+    def _tick(self, which) -> None:
+        self.store.set("random_from", list(which))
+        self.show_mode(self.RANDOM)
+
+    def _random(self, on) -> None:
+        self.store.set("random", on)
+
+    def _roll(self) -> None:
+        self.on.setChecked(True)
+        self.store.roll(self.known)
         self.accept()
 
 

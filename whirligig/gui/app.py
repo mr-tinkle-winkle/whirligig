@@ -60,6 +60,8 @@ class Window(QMainWindow):
         self.commands = Commands()
         self.watching = QTimer(self, interval=250, timeout=self._watch)
         self.left: dict = {}                    # how each wheel was left: id -> (result, angle)
+        if store.get("random"):
+            store.roll(themes.all_themes())
         self.build()
         for keys, do in (("Space", self._space), ("F11", self._full), ("Ctrl+Z", self._undo), ("Ctrl+N", self._new), ("Alt+Left", self._back), (QKeySequence.Paste, lambda: self._paste(QApplication.clipboard().text()))):
             QShortcut(QKeySequence(keys), self, activated=do)
@@ -69,7 +71,7 @@ class Window(QMainWindow):
     # ---- building: once per theme
     def build(self) -> None:
         angle = self.view.wheel.angle if hasattr(self, "view") else -.3
-        t = self.theme = themes.get(self.store.get("theme", "folk"))
+        t = self.theme = themes.get(self.store.look())
         app = QApplication.instance()
         kit.set_style(t.kit_style())
         kit.apply_palette(app)
@@ -485,6 +487,10 @@ class Window(QMainWindow):
 
     def _arrive(self, fresh=False) -> None:
         self._tell, angle, won = (None, -.3, None) if fresh else self.left.get(self.store.wheel["id"], (None, -.3, None))
+        if self._dressed_wrong():
+            self.build()                        # this wheel has another theme
+        if self._tell and self._tell[1]:
+            self._tell = (self.words["won"], self._tell[1])
         w = self.view.wheel
         w.angle, w.speed = angle, 0.0
         w.set_smooth(w.smooth)                  # settles the marker
@@ -587,13 +593,13 @@ class Window(QMainWindow):
         self._show_mute()
 
     def pick_theme(self) -> None:
-        d = ThemePicker(self.theme.id, bool(self.store.get("plain_text", False)), self)
-        before = d.plain_text
-        d.toned.connect(lambda on: self.store.set("plain_text", on))
-        d.chosen.connect(lambda k: self.store.set("theme", k))
-        d.exec()
-        if self.store.get("theme", "folk") != self.theme.id or d.plain_text != before:
+        before = bool(self.store.get("plain_text", False))
+        ThemePicker(self.store, self).exec()
+        if self._dressed_wrong() or bool(self.store.get("plain_text", False)) != before:
             self._rebuild()
+
+    def _dressed_wrong(self) -> bool:
+        return themes.get(self.store.look()).id != self.theme.id
 
     def _settings(self) -> None:
         d = Settings(self.store, self.sound, self)
@@ -612,7 +618,7 @@ class Window(QMainWindow):
 
     def _rebuild(self) -> None:
         """A new look needs new widgets.  A spin in progress carries on in them."""
-        old, going, on = self.view, self.view.running, self.on_wheel
+        old, going, on, won = self.view, self.view.running, self.on_wheel, self.view._won
         told = bool(self._tell and self._tell[1])
         old.timer.stop()
         self.later.stop()
@@ -623,6 +629,7 @@ class Window(QMainWindow):
             self.view.wheel, self.on_wheel = old.wheel, on
             self.view._go()
         else:
+            self.view._won = won
             self._buttons()
 
     def _full(self) -> None:
@@ -666,7 +673,7 @@ def main() -> int:
     app.setWindowIcon(QIcon.fromTheme("whirligig"))
     themes.load_fonts()
     store = Store()
-    kit.install(app, themes.get(store.get("theme", "folk")).kit_style())
+    kit.install(app, themes.get(store.look()).kit_style())
     w = Window(store)
     w.show()
     return app.exec()

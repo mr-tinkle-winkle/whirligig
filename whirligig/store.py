@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import random
 import time
 import uuid
 from pathlib import Path
@@ -39,6 +40,7 @@ class Store:
         self.path = Path(path) if path else data_file()
         self.data = {"settings": {}, "wheels": [], "current": None}
         self.trouble = ""
+        self.rolled = None              # the random theme for this run
         self.trail: list = []           # the entries opened to get to the current wheel; empty at the top
         try:
             got = json.loads(self.path.read_text("utf-8"))
@@ -75,6 +77,33 @@ class Store:
 
     def set(self, key, value) -> None:
         self.data["settings"][key] = value
+        self.save()
+
+    # ---- themes
+    def look(self) -> str:
+        """The theme to show: the wheel's own, or that of the wheel it's in, or this run's random one, or the usual one."""
+        own = [e["sub"].get("theme") for e in reversed(self.trail)] + [self.top.get("theme")]
+        return next(filter(None, own), None) or (self.get("random") and self.rolled) or self.get("theme", "folk")
+
+    def random_from(self, known) -> list:
+        """The themes ticked for the random choice.  All of them until some are unticked."""
+        ticked = self.get("random_from")
+        return [k for k in known if ticked is None or k in ticked]
+
+    def roll(self, known, rng=random) -> None:
+        """Choose this run's random theme: not last time's, if there's another."""
+        among = self.random_from(known)
+        last = self.get("last_random")
+        self.rolled = rng.choice([k for k in among if k != last] or among) if among else None
+        if self.rolled:
+            self.set("last_random", self.rolled)
+
+    def wear(self, theme) -> None:
+        """Give the current wheel its own theme, or with None take it away."""
+        if theme:
+            self.wheel["theme"] = theme
+        else:
+            self.wheel.pop("theme", None)
         self.save()
 
     # ---- wheels
@@ -150,6 +179,8 @@ class Store:
     def duplicate(self) -> dict:
         w = self.top
         n = self.new(w["name"] + " copy")
+        if w.get("theme"):
+            n["theme"] = w["theme"]
         n["remove"], n["entries"] = w["remove"], copy.deepcopy(w["entries"])
         for e in everything(n):
             e["out"] = False

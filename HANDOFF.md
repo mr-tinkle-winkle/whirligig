@@ -1,7 +1,6 @@
 # Handoff
 
-State as of 2026-12-22: 0.3.0. Added wheels inside entries, a command per entry, a movable marker and an option to hide
-it with the pegs. Fixed click timing. Everything in the README is built and tested. The Nix package and module have
+State as of 2026-12-22: 0.4.0. Added random themes and a theme per wheel. Everything in the README is built and tested. The Nix package and module have
 been evaluated but not built, and the app has only run offscreen: real display, sound and frame pacing are unconfirmed.
 
 ## Map
@@ -44,6 +43,8 @@ The GUI tests cover every theme automatically: layout at the smallest window, co
 - **Hidden marker means different physics.** The wheel coasts without pegs and the top wins, since a result decided by
   an invisible bent marker would look wrong. It clicks from slice to slice.
 - **Commands drop `/nix/store` entries from Qt's path variables,** which the Nix wrapper adds and which can crash other Qt apps.
+- **Which theme shows** is decided in one place, `Store.look()`: the wheel's own, else its parent's, else this run's random one,
+  else the usual one. A wheel's own theme wins over random.
 - **No Qt audio.** It has been silent on NixOS where `pw-play` works.
 - **System 1 and Pocket LCD** are drawn small, reduced to 2 or 4 colours by Qt, then enlarged without smoothing.
 - Playfair Display's licence reserves its name, so the fixed-weight copy is called Maison Display.

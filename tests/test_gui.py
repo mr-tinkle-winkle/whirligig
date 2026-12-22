@@ -237,15 +237,18 @@ def test_fonts_are_really_there(app, k):
             assert f.weight in [QFontDatabase.weight(f.family, x) for x in QFontDatabase.styles(f.family)], (f.family, f.weight)
 
 
+def card(d, k):
+    return next(c for c in d.cards if c.cls.id == k)
+
+
 def test_picker_and_settings(win):
-    d = ThemePicker("folk", False, win)
+    d = ThemePicker(win.store, win)
     d.show()
     while d.todo:
         QTest.qWait(20)
-    got = []
-    d.chosen.connect(got.append)
-    click(next(c for c in d.cards if c.objectName() == "theme-lcd"))
-    assert got == ["lcd"]
+    assert d.mode == d.ALL and card(d, "folk").now
+    click(card(d, "lcd"))
+    assert win.store.look() == "lcd" and not d.isVisible()
     s = Settings(win.store, win.sound, win)
     s.show()
     click(s.boxes["sound"])
@@ -278,14 +281,11 @@ def test_simplified_text(win):
 
 
 def test_simplified_text_from_the_picker(win):
-    d = ThemePicker("folk", False, win)
-    got = []
-    d.toned.connect(got.append)
+    d = ThemePicker(win.store, win)
     d.show()
     click(d.simple)
-    assert got == [True] and all(c.simple for c in d.cards)
+    assert win.store.get("plain_text") is True and all(c.simple for c in d.cards)
     d.close()
-
 
 def test_turning_an_entry_off_and_on(win):
     click(win.rows[4].switch)                       # Video games, 3 of 11
@@ -596,3 +596,87 @@ def test_command_line_opens_and_closes(win):
     click(r.drop)
     QTest.qWait(30)
     assert r.height() == 40
+
+
+def test_random_theme(win, tmp_path):
+    d = ThemePicker(win.store, win)
+    d.show()
+    click(d.tabs[2])
+    click(d.none)
+    assert not d.now.isEnabled()
+    for k in ("lcd", "mac", "news"):
+        click(card(d, k))
+    click(card(d, "news"))
+    click(d.on)
+    d.close()
+    assert win.store.get("random_from") == ["mac", "lcd"] and win.store.look() == "folk"      # nothing changes until it's opened again
+    seen = []
+    for _ in range(4):
+        w = Window(Store(win.store.path))
+        seen.append(w.theme.id)
+        w.close()
+    assert set(seen) == {"mac", "lcd"} and all(a != b for a, b in zip(seen, seen[1:]))
+
+
+def test_pick_one_now_and_back_to_one_theme(win):
+    win.store.set("random_from", ["pizza"])
+    d = ThemePicker(win.store, win)
+    d.show()
+    click(d.tabs[2])
+    click(d.now)
+    assert win.store.look() == "pizza" and win.store.get("random")
+    d = ThemePicker(win.store, win)
+    d.show()
+    assert d.mode == d.RANDOM
+    click(d.tabs[0])
+    assert card(d, "pizza").now
+    click(card(d, "glass"))
+    assert win.store.look() == "glass" and not win.store.get("random")
+
+
+def test_a_wheel_with_its_own_theme(win):
+    d = ThemePicker(win.store, win)
+    d.show()
+    click(d.tabs[1])
+    assert not d.off.isVisible()
+    click(card(d, "casino"))
+    win._rebuild()
+    assert win.theme.id == "casino" and win.store.get("theme", "folk") == "folk"
+    click(win.go)
+    finish(win)
+    won = win.result.name
+    first = win.store.top["id"]
+    win._leave()
+    win.store.new("Plain one", [("a", 1), ("b", 1)])
+    win._arrive()
+    assert win.theme.id == "folk" and win.go.text() == "Catch the wind"
+    win._switch(0)
+    assert win.store.top["id"] == first and win.theme.id == "casino" and (win.result.lead, win.result.name) == ("The house calls", won)
+    d = ThemePicker(win.store, win)
+    d.show()
+    assert d.mode == d.ONE and card(d, "casino").now
+    click(d.off)
+    assert win.store.look() == "folk"
+
+
+def test_themes_of_inside_wheels(win):
+    win.store.wear("casino")
+    win._rebuild()
+    inside(win)
+    assert win.theme.id == "casino"                 # from the wheel it's in
+    win.store.wear("lcd")
+    win._rebuild()
+    assert win.theme.id == "lcd" and len(win.view.entries) == 3
+    click(win.up)
+    assert win.theme.id == "casino" and len(win.view.entries) == 6
+    click(win.rows[0].inside)
+    QTest.qWait(50)
+    assert win.theme.id == "lcd" and win.crumbs.isVisible()
+    n = win.store.duplicate()
+    assert n["theme"] == "casino" and n["entries"][0]["sub"]["theme"] == "lcd"
+
+
+def test_unknown_theme_in_the_file(win):
+    win.store.wear("gone")
+    win._rebuild()
+    assert win.theme.id == "folk" and not win._dressed_wrong()
