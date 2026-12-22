@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Whirligig
+GenericName=Spin the Wheel
+Comment=Spin a wheel with real pegs and a real, springy marker
+Exec=whirligig
+Icon=whirligig
+Terminal=false
+Categories=Utility;Game;
+Keywords=wheel;spin;random;picker;choose;raffle;decide;
+StartupWMClass=whirligig
