@@ -6,7 +6,9 @@ from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QWidget
 
 from ..engine import Wheel
+from .. import qt_ui_kit as kit
 from ..parse import MAX_WEIGHT
+from ..store import on_wheel
 from .paint import Pen, col, font, width_of
 from .themes import Theme, fill_of
 from .wheelview import disc_px, draw_layers, make_disc, render
@@ -83,9 +85,10 @@ def draw_result(p: Pen, t: Theme, r: QRectF, lead, name) -> None:
 SAMPLE = (("Movie", 2), ("Board game", 2), ("Long walk", 2), ("Cook", 2), ("Video games", 3), ("Early night", 1))
 
 
-def preview(theme: Theme, width: int, dpr: float, words: dict) -> QPixmap:
+def preview(theme: Theme, width: int, dpr: float, simple: bool = False) -> QPixmap:
     """A small picture of the window in this theme."""
     W, H = 900, 590
+    words = theme.wording(simple)
     pm = QPixmap(round(width * dpr), round(width * dpr * H / W))
     k = pm.width() / W
     q = QPainter(pm)
@@ -303,27 +306,33 @@ class NameEdit(QLineEdit):
 
     def __init__(self, theme: Theme, text):
         super().__init__(text)
-        s = theme.kit_style()
+        self.theme, self._look = theme, None
         self.setFont(theme.body(theme.body_px))
-        self.setStyleSheet(f"QLineEdit {{ background: transparent; border: none; color: {s.text}; padding: 0; "
-                           f"selection-background-color: {s.accent}; }}")
+        self.look(True, False)
         self.setCursorPosition(0)
 
     def focusOutEvent(self, e) -> None:
         super().focusOutEvent(e)
         self.setCursorPosition(0)
 
-    def strike(self, on) -> None:
+    def look(self, on, struck) -> None:
+        """Faded when it's not on the wheel; struck through when that's because it won."""
+        if self._look == (on, struck):
+            return
+        self._look = on, struck
+        s = self.theme.kit_style()
+        c = QColor(s.text)
+        self.setStyleSheet(f"QLineEdit {{ background: transparent; border: none; color: rgba({c.red()}, {c.green()}, {c.blue()}, {255 if on else 150}); "
+                           f"padding: 0; selection-background-color: {s.accent}; }}")
         f = self.font()
-        f.setStrikeOut(on)
+        f.setStrikeOut(struck)
         self.setFont(f)
 
 
 class Row(QWidget):
-    """One entry: name, its chance, weight, remove."""
+    """One entry: on or off, name, its chance, weight, remove."""
     edited = Signal()
     removed = Signal()
-    back = Signal()
 
     def __init__(self, theme: Theme, entry: dict):
         super().__init__()
@@ -332,6 +341,10 @@ class Row(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(2, 0, 0, 2)
         lay.setSpacing(0)
+        self.switch = kit.CustomCheckBox()
+        self.switch.setFixedSize(28, 34)
+        self.switch.setAccessibleName("On the wheel")
+        self.switch.clicked.connect(self._switched)
         self.name = NameEdit(theme, entry["name"])
         self.name.setAccessibleName("Entry name")
         self.name.textEdited.connect(self._named)
@@ -351,6 +364,7 @@ class Row(QWidget):
             b.clicked.connect(lambda _=0, d=d: self._weigh(d))
         self.gone = Sign(theme, "x", "Remove")
         self.gone.clicked.connect(self.removed)
+        lay.addWidget(self.switch)
         lay.addWidget(self.name, 1)
         for x in (self.odds, self.less, self.weight, self.more, self.gone):
             lay.addWidget(x)
@@ -360,6 +374,11 @@ class Row(QWidget):
         self.entry["name"] = s
         self.edited.emit()
 
+    def _switched(self, on) -> None:
+        self.entry["off"] = not on
+        self.entry["out"] = False           # ticking a past winner puts just that one back
+        self.edited.emit()
+
     def _weigh(self, d) -> None:
         v = max(1, min(MAX_WEIGHT, self.entry["weight"] + d))
         if v != self.entry["weight"]:
@@ -367,12 +386,14 @@ class Row(QWidget):
             self.edited.emit()
 
     def show_state(self, chance) -> None:
-        out = self.entry["out"]
+        on = on_wheel(self.entry)
+        self.switch.setChecked(on)
+        self.switch.setToolTip("On the wheel" if on else "Already won. Tick to put it back" if self.entry["out"] else "Off. Tick to put it on the wheel")
         self.weight.setText(str(self.entry["weight"]))
         self.less.setEnabled(self.entry["weight"] > 1)
         self.more.setEnabled(self.entry["weight"] < MAX_WEIGHT)
-        self.odds.setText("" if out or not chance else "<1%" if chance < .01 else f"{chance:.0%}")
-        self.name.strike(out)
+        self.odds.setText("" if not on or not chance else "<1%" if chance < .01 else f"{chance:.0%}")
+        self.name.look(on, self.entry["out"])
 
     def paintEvent(self, _) -> None:
         q = QPainter(self)

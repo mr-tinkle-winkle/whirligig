@@ -63,6 +63,11 @@ class Theme:
     flash = "#ffffff"
     pixels = None                                   # ("mono", dot) or ("lcd", dot, four colours light to dark)
 
+    def wording(self, simple: bool) -> dict:
+        """The words to use.  ``simple`` swaps the theme's own for plain ones, its title included."""
+        self.title = Theme.title if simple else type(self).title
+        return PLAIN_WORDS if simple else self.words
+
     # ---- window
     def ground(self, p: Pen, w, h) -> None:
         p.box(0, 0, w, h, self.kit_style().window)

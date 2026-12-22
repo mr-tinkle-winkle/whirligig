@@ -142,7 +142,7 @@ def test_add_remove_undo(win):
     win.add.setFocus()
     QTest.keyClicks(win.add, "Karaoke x4")
     QTest.keyClick(win.add, Qt.Key_Return)
-    assert win.store.wheel["entries"][-1] == {"name": "Karaoke", "weight": 4, "out": False}
+    assert win.store.wheel["entries"][-1] == {"name": "Karaoke", "weight": 4, "off": False, "out": False}
     click(win.rows[0].gone)
     assert [e["name"] for e in win.store.wheel["entries"]][0] == "Board game"
     win._undo()
@@ -205,7 +205,7 @@ def test_theme(win, k):
         win.view.grab()
     if k != "plain":
         assert sorted(f.name for f in (DIR / k).glob("*.wav")) == ["tick1.wav", "tick2.wav", "tick3.wav", "win.wav"]
-    assert not preview(themes.get(k), 270, 1.0, t.words).isNull()
+    assert not preview(themes.get(k), 270, 1.0).isNull()
 
 
 def lum(c):
@@ -263,10 +263,68 @@ def test_theme_change_keeps_the_spin(win):
     assert len(win.store.wheel["history"]) == 1
 
 
-def test_toned_down_text(win):
+def test_simplified_text(win):
     win.store.set("plain_text", True)
     win._rebuild()
     assert win.go.text() == "Spin" and win.remove.text() == "Remove winner after spin"
+    for k in ALL:
+        win.store.set("theme", k)
+        win._rebuild()
+        assert win.theme.title == "Whirligig" and [b.text() for b in win.tabs] == ["Entries", "History"]
+    win.store.set("plain_text", False)
+    win.store.set("theme", "news")
+    win._rebuild()
+    assert win.theme.title == "The Daily Whirligig" and win.go.text() == "Go to press"
+
+
+def test_simplified_text_from_the_picker(win):
+    d = ThemePicker("folk", False, win)
+    got = []
+    d.toned.connect(got.append)
+    d.show()
+    click(d.simple)
+    assert got == [True] and all(c.simple for c in d.cards)
+    d.close()
+
+
+def test_turning_an_entry_off_and_on(win):
+    click(win.rows[4].switch)                       # Video games, 3 of 11
+    QTest.qWait(150)
+    assert [n for _, n in win.view.entries] == ["Movie", "Board game", "Go for a walk", "Cook something", "Early night"]
+    assert win.rows[4].odds.text() == "" and win.rows[0].odds.text() == "25%"
+    assert Store(win.store.path).wheel["entries"][4]["name"] == "Video games"
+    win.store.save()
+    assert Store(win.store.path).wheel["entries"][4]["off"] is True
+    click(win.rows[4].switch)
+    QTest.qWait(150)
+    assert len(win.view.entries) == 6 and win.rows[4].odds.text() == "27%"
+
+
+def test_off_is_not_the_same_as_won(win):
+    win.store.wheel["entries"][0]["off"] = True
+    win.store.wheel["entries"][1]["out"] = True
+    win.store.wheel["entries"][2]["out"] = True
+    win._apply()
+    click(win.rows[1].switch)                       # puts back just that winner
+    assert not win.store.wheel["entries"][1]["out"] and win.store.wheel["entries"][2]["out"]
+    win.store.put_back()
+    assert win.store.wheel["entries"][0]["off"] and len(win.store.live()) == 5      # stays off
+
+
+def test_all_turned_off(win):
+    for r in win.rows:
+        click(r.switch)
+    QTest.qWait(150)
+    assert not win.go.isEnabled() and win.result.lead.startswith("Turn on")
+    win.view.grab()
+
+
+def test_file_from_0_1_0(tmp_path):
+    import json
+    f = tmp_path / "w.json"
+    f.write_text(json.dumps({"settings": {}, "current": "a", "wheels": [{"id": "a", "name": "Old", "remove": False, "history": [],
+                                                                       "entries": [{"name": "x", "weight": 1, "out": False}]}]}))
+    assert len(Store(f).live()) == 1
 
 
 def test_long_list(win):

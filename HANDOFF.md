@@ -1,6 +1,7 @@
 # Handoff
 
-State as of 2026-12-22: 0.1.0, first version. Everything in the README is built and tested. The Nix package and module have
+State as of 2026-12-22: 0.2.0. Added a checkbox per entry and renamed "Toned-down text" to "Simplified text", which now
+covers the title too. Everything in the README is built and tested. The Nix package and module have
 been evaluated but not built, and the app has only run offscreen: real display, sound and frame pacing are unconfirmed.
 
 ## Map
@@ -32,6 +33,8 @@ The GUI tests cover every theme automatically: layout at the smallest window, co
   drag narrows the range of distances. With it, 6,000 spins from one position stayed within about 8% of fair in a browser
   prototype of the same model.
 - **Entries never change under a moving wheel.** Edits wait for the spin to end.
+- **`off` and `out` are separate.** `off` is the checkbox; `out` means removed by winning. "Put everyone back" clears only
+  `out`. Ticking an entry clears both.
 - **No Qt audio.** It has been silent on NixOS where `pw-play` works.
 - **System 1 and Pocket LCD** are drawn small, reduced to 2 or 4 colours by Qt, then enlarged without smoothing.
 - Playfair Display's licence reserves its name, so the fixed-weight copy is called Maison Display.

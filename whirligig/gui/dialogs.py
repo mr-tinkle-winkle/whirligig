@@ -8,22 +8,22 @@ from PySide6.QtWidgets import QApplication, QGridLayout, QHBoxLayout, QPlainText
 from .. import qt_ui_kit as kit
 from ..parse import parse_list
 from .parts import Drawn, crisp, preview
-from .themes import PLAIN_WORDS, all_themes
+from .themes import all_themes
 
 CARD, PIC = 286, 270
 
 
 class ThemeCard(Drawn):
-    def __init__(self, cls, now, words):
+    def __init__(self, cls, now, simple):
         super().__init__(cls.name)
-        self.cls, self.now, self.words, self.pic = cls, now, words, None
+        self.cls, self.now, self.simple, self.pic = cls, now, simple, None
         self.setObjectName("theme-" + cls.id)
         self.setAccessibleName(f"{cls.name}. {cls.blurb}")
         self.setFixedSize(CARD, 226)
         self.setToolTip(cls.blurb)
 
     def make(self) -> None:
-        self.pic = preview(self.cls(), PIC, self.devicePixelRatioF(), self.words)
+        self.pic = preview(self.cls(), PIC, self.devicePixelRatioF(), self.simple)
         self.update()
 
     def paintEvent(self, _) -> None:
@@ -50,6 +50,12 @@ class ThemePicker(kit.ThemedDialog):
     def __init__(self, now: str, plain_text: bool, parent=None):
         super().__init__("Themes", parent)
         self.now, self.plain_text = now, plain_text
+        box = kit.CustomCheckBox("Simplified text")
+        box.setToolTip("Simple words, like Spin and Winner, instead of each theme's own")
+        box.setChecked(plain_text)
+        box.toggled.connect(self._tone)
+        self.simple = box
+        self.lay.addWidget(box)
         self.holder = QWidget()
         self.grid = QGridLayout(self.holder)
         self.grid.setContentsMargins(2, 2, 12, 2)
@@ -63,14 +69,9 @@ class ThemePicker(kit.ThemedDialog):
             w.setAutoFillBackground(False)
         self.lay.addWidget(area, 1)
         row = QHBoxLayout()
-        box = kit.CustomCheckBox("Toned-down text")
-        box.setToolTip("Plain words instead of each theme's own")
-        box.setChecked(plain_text)
-        box.toggled.connect(self._tone)
         close = kit.CustomButton("Close")
         close.setMinimumSize(96, 32)
         close.clicked.connect(self.reject)
-        row.addWidget(box)
         row.addStretch(1)
         row.addWidget(close)
         self.lay.addLayout(row)
@@ -83,7 +84,7 @@ class ThemePicker(kit.ThemedDialog):
     def _fill(self) -> None:
         self.cards = []
         for i, cls in enumerate(all_themes().values()):
-            c = ThemeCard(cls, cls.id == self.now, PLAIN_WORDS if self.plain_text else cls.words)
+            c = ThemeCard(cls, cls.id == self.now, self.plain_text)
             c.clicked.connect(lambda _=0, k=cls.id: self._pick(k))
             self.grid.addWidget(c, i // self.across, i % self.across)
             self.cards.append(c)
@@ -100,7 +101,7 @@ class ThemePicker(kit.ThemedDialog):
     def _tone(self, on) -> None:
         self.plain_text = on
         for c in self.cards:
-            c.words = PLAIN_WORDS if on else c.cls.words
+            c.simple = on
         self.todo = list(self.cards)
         self.timer.start()
         self.toned.emit(on)
@@ -126,7 +127,7 @@ class Settings(kit.ThemedDialog):
                 self.bar.value_changed.connect(self._volume)
                 self.lay.addWidget(self.bar)
         self.lay.addSpacing(10)
-        self._check("plain_text", "Toned-down text (plain words instead of the theme's)", False)
+        self._check("plain_text", "Simplified text", False)
         self.status = self.label(sound.describe(), dim=True)
         sound.changed.connect(self._status)
         self.lay.addWidget(self.status)

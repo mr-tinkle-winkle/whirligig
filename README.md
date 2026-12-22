@@ -10,11 +10,13 @@ ends up over; nothing is chosen beforehand.
 
 - Weights from 1 to 99. Heavier entries get wider slices, with the exact chance shown beside each.
 - Flick the wheel by hand, press the button, or press Space.
+- A checkbox on every entry takes it off the wheel without deleting it.
 - Saved wheels, each with its own entries and history.
 - Paste a list: one entry per line, with `x3` (or `, 3`) for a weight.
 - Optional removal of each winner until one is left.
 - Sounds for every theme: a click per peg and a tune for the winner. Each can be switched off.
-- Ten themes with their own wheel, marker, wording and sounds, plus a plain one. Themed wording can be toned down.
+- Ten themes with their own wheel, marker, wording and sounds, plus a plain one. "Simplified text" in the theme picker swaps
+  themed wording for simple words.
 
 ![Themes](docs/themes.png)
 

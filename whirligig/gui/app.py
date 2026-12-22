@@ -19,7 +19,7 @@ from .parts import Go, HeadButton, Result, Row, Shell, Tab
 from .sounds import Sound
 from .wheelview import WheelView
 
-SIDE = 352
+SIDE = 380
 
 
 def ago(at: int) -> str:
@@ -71,7 +71,7 @@ class Window(QMainWindow):
         kit.apply_palette(app)
         app.setFont(t.body(t.body_px))
         self.sound.use(t.id)
-        words = self.words = themes.PLAIN_WORDS if self.store.get("plain_text", False) else t.words
+        words = self.words = t.wording(bool(self.store.get("plain_text", False)))
 
         shell = Shell(t)
         f = t.frame
@@ -288,7 +288,8 @@ class Window(QMainWindow):
         elif spent:
             self.result.show_text("Only one left", self.on_wheel[0]["name"]) if self.on_wheel else self.result.show_text("Everything's been picked")
         else:
-            self.result.show_text("Add at least two entries to spin")
+            some_off = any(e["off"] for e in self.store.wheel["entries"])
+            self.result.show_text("Turn on at least two entries to spin" if some_off else "Add at least two entries to spin")
 
     # ---- spinning
     def _space(self) -> None:

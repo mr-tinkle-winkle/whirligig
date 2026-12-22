@@ -17,7 +17,12 @@ def data_file() -> Path:
 
 
 def entry(name: str, weight: int = 1) -> dict:
-    return {"name": name, "weight": int(weight), "out": False}
+    """``off``: switched off by hand.  ``out``: taken off by winning, until everyone's put back."""
+    return {"name": name, "weight": int(weight), "off": False, "out": False}
+
+
+def on_wheel(e: dict) -> bool:
+    return not e["off"] and not e["out"]
 
 
 class Store:
@@ -38,6 +43,9 @@ class Store:
                 self.path.rename(self.path.with_name(f"{self.path.stem}-unreadable-{int(time.time())}.json"))
             except OSError:
                 pass
+        for w in self.wheels:                       # files from 0.1.0 have no "off"
+            for e in w["entries"]:
+                e.setdefault("off", False)
         if not self.wheels:
             self.new(SAMPLE[0], SAMPLE[1])
 
@@ -82,6 +90,8 @@ class Store:
         w = self.wheel
         n = self.new(w["name"] + " copy", [(e["name"], e["weight"]) for e in w["entries"]])
         n["remove"] = w["remove"]
+        for new, old in zip(n["entries"], w["entries"]):
+            new["off"] = old["off"]
         self.save()
         return n
 
@@ -95,7 +105,7 @@ class Store:
     # ---- the current wheel
     def live(self) -> list:
         """Entries still on the wheel."""
-        return [e for e in self.wheel["entries"] if not e["out"] and e["name"].strip()]
+        return [e for e in self.wheel["entries"] if on_wheel(e) and e["name"].strip()]
 
     def won(self, name: str) -> None:
         h = self.wheel["history"]
